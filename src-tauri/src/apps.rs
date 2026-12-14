@@ -372,12 +372,11 @@ pub struct Pin {
     launched: Option<(String, String)>,
 }
 
-/// `Update.exe --processStart App.exe` -> (Update.exe's folder, "app.exe").
+/// `Update.exe --processStart App.exe` -> (Update.exe's folder, "app.exe"). Newer installs
+/// (Discord) pin a stub `App.exe` in that same folder instead of Update.exe, with the same
+/// arguments, so any target that carries `--processStart` counts.
 fn launched_program(target: Option<&str>, args: &str) -> Option<(String, String)> {
     let target = target?;
-    if win::file_stem_lower(target) != "update" {
-        return None;
-    }
     let mut it = args.split_whitespace();
     while let Some(a) = it.next() {
         if a.eq_ignore_ascii_case("--processStart") || a.eq_ignore_ascii_case("--processStartAndWait") {
@@ -891,8 +890,16 @@ mod tests {
     }
 
     #[test]
+    fn stub_launcher_pins_point_at_the_real_program() {
+        assert_eq!(
+            launched_program(Some(r"C:\Users\me\AppData\Local\Discord\Discord.exe"), "--processStart Discord.exe"),
+            Some((r"c:\users\me\appdata\local\discord".into(), "discord.exe".into()))
+        );
+    }
+
+    #[test]
     fn other_pins_are_left_alone() {
-        assert_eq!(launched_program(Some(r"C:\Program Files\App\app.exe"), "--processStart a.exe"), None);
+        assert_eq!(launched_program(Some(r"C:\Program Files\App\app.exe"), "--source-shortcut-location=taskbar"), None);
         assert_eq!(launched_program(Some(r"C:\x\Update.exe"), "--check"), None);
         assert_eq!(launched_program(None, "--processStart a.exe"), None);
     }
