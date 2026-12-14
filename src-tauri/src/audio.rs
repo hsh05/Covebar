@@ -63,7 +63,12 @@ fn refresh() {
     if let (Some(prev), Some(now)) = (cur.as_ref().and_then(|c| c.input.as_ref()), st.input.as_ref()) {
         if prev.id == now.id && prev.muted != now.muted {
             if let Some(app) = APP.get() {
-                crate::popups::show_osd(app, "mic", !now.muted);
+                // On the main thread: show_osd asks Tauri for the window's handle, which from
+                // here would wait on the main thread, while the main thread may be waiting on
+                // this worker (get_app_volume) — a deadlock that froze the whole bar.
+                let on = !now.muted;
+                let a = app.clone();
+                let _ = app.run_on_main_thread(move || crate::popups::show_osd(&a, "mic", on));
             }
         }
     }

@@ -229,8 +229,9 @@ fn media_command(action: String) {
 }
 
 #[tauri::command]
-fn get_app_volume(source: String) -> Option<audio::AppVolume> {
-    audio::app_volume(source)
+async fn get_app_volume(source: String) -> Option<audio::AppVolume> {
+    // Off the main thread: it waits on the audio worker.
+    tauri::async_runtime::spawn_blocking(move || audio::app_volume(source)).await.ok().flatten()
 }
 
 #[tauri::command]
