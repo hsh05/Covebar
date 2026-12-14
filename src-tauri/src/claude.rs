@@ -41,7 +41,59 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 static NEXT: Mutex<Option<Instant>> = Mutex::new(None);
 /// The saved sign-in only renews when Claude Code itself runs (nothing here can renew it
 /// without writing the file, or replacing the refresh token Claude Code depends on).
-const EXPIRED: &str = "Your Claude Code sign-in expired. It renews the next time you use Claude Code.";
+const EXPIRED: &str = "Your Claude Code sign-in expired. Covebar has asked Claude Code to renew it.";
+
+/// Ask Claude Code to renew its own sign-in by running its `/usage` command quietly. That
+/// command is answered locally (no model request, no usage) but needs a valid sign-in, so
+/// Claude Code renews and saves it first. Covebar still only reads the file; `tick` sees it
+/// change. Runs in the background, at most every 10 minutes.
+fn ask_claude_code_to_renew() {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST.lock().unwrap();
+        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(10 * 60)) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default();
+    let native = home.join(".local").join("bin").join("claude.exe");
+    let mut cmd = if native.is_file() {
+        Command::new(native)
+    } else {
+        // npm installs a .cmd shim, which needs cmd to run.
+        let mut c = Command::new("cmd");
+        c.args(["/d", "/c", "claude"]);
+        c
+    };
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let child = cmd
+        .args(["-p", "/usage"])
+        // Outside any project, so no project settings or hooks come into play.
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    let Ok(mut child) = child else {
+        crate::dlog!("claude usage: Claude Code isn't installed, so the sign-in can't be renewed");
+        return;
+    };
+    crate::dlog!("claude usage: sign-in expired; asked Claude Code to renew it");
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(60) {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let _ = child.kill();
+    });
+}
 
 const EVERY: Duration = Duration::from_secs(5 * 60);
 const BACKOFF: Duration = Duration::from_secs(15 * 60);
@@ -89,6 +141,9 @@ fn tick() {
         *seen = now;
         changed
     };
+    if changed {
+        crate::dlog!("claude usage: Claude Code saved a new sign-in; fetching");
+    }
     if changed || NEXT.lock().unwrap().is_none_or(|t| Instant::now() >= t) {
         fetch();
     }
@@ -159,6 +214,7 @@ fn fetch() {
     // `tick` notices when it has, so there's no need to ask often meanwhile.
     if creds.expires_at.is_some_and(|e| e < now_ms()) {
         drop(creds);
+        ask_claude_code_to_renew();
         *NEXT.lock().unwrap() = Some(Instant::now() + EVERY);
         return publish(with_status("expired", EXPIRED, plan));
     }
@@ -176,7 +232,10 @@ fn fetch() {
             ),
             None => (EVERY, with_status("error", "The usage service answered in an unexpected way", plan)),
         },
-        Ok((401 | 403, _)) => (EVERY, with_status("expired", EXPIRED, plan)),
+        Ok((401 | 403, _)) => {
+            ask_claude_code_to_renew();
+            (EVERY, with_status("expired", EXPIRED, plan))
+        }
         Ok((429, _)) => (BACKOFF, with_status("error", "Usage service is busy; trying again later", plan)),
         Ok((status, _)) => {
             crate::dlog!("claude usage: HTTP {status}");
