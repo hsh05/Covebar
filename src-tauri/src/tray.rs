@@ -6,6 +6,11 @@
 //! the taskbar sends it, see notify.rs, with Invoke as the fallback). UI Automation
 //! gives no pixels, so the pictures come from the snapshots Windows keeps of every tray icon
 //! under `HKCU\Control Panel\NotifyIconSettings`, matched by tooltip and program name.
+//!
+//! Explorer's XAML tray sometimes stops answering UI Automation altogether (the island's tree
+//! comes back empty until Explorer restarts). Then the pinned icons come from what our
+//! stand-in `Shell_TrayWnd` heard apps send (notify.rs), and clicks go straight to those apps.
+//! The chevron then restarts Explorer, which brings its tray back, and opens its flyout.
 
 use crate::worker::{com_mta, Worker};
 use base64::Engine;
@@ -65,7 +70,13 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 thread_local! {
     static UIA: std::cell::RefCell<Option<IUIAutomation>> = const { std::cell::RefCell::new(None) };
     static REG: std::cell::RefCell<(Option<Instant>, Vec<RegIcon>)> = const { std::cell::RefCell::new((None, Vec::new())) };
+    static PICTURES: std::cell::RefCell<std::collections::HashMap<isize, Option<String>>> = std::cell::RefCell::new(Default::default());
 }
+
+static LAST_REMEMBERED: Mutex<Option<(usize, usize, usize)>> = Mutex::new(None);
+
+/// Ids of icons from the stand-in window start with this.
+const KNOWN: &str = "n:";
 
 pub fn start(app: AppHandle) {
     let _ = APP.set(app);
@@ -151,6 +162,8 @@ fn refresh() {
         return;
     }
     let state = match buttons() {
+        Ok(Some(list)) if !list.iter().any(|b| !b.overflow) && !crate::notify::known().is_empty() => remembered(),
+        Ok(None) if !crate::notify::known().is_empty() => remembered(),
         Ok(Some(list)) => {
             let reg = registry();
             let icons = list
@@ -184,12 +197,73 @@ fn refresh() {
     }
 }
 
+/// The tray as the stand-in window knows it, for when Explorer's tray can't be read.
+fn remembered() -> TrayState {
+    let reg = registry();
+    let known = crate::notify::known();
+    let live: std::collections::HashSet<isize> = known.iter().map(|k| k.hicon).collect();
+    let mut hidden = 0;
+    let icons = known
+        .into_iter()
+        .filter_map(|k| {
+            let exe_stem = k.exe.as_deref().map(|p| norm(p.rsplit(['\\', '/']).next().unwrap_or("").trim_end_matches(".exe").trim_end_matches(".EXE")));
+            let m = best_match(&reg, k.tip.lines().next().unwrap_or(""))
+                .filter(|r| exe_stem.is_none() || r.exe.is_none() || exe_stem.as_deref() == Some(r.stem.as_str()))
+                .or_else(|| exe_stem.as_deref().and_then(|s| reg.iter().find(|r| !s.is_empty() && r.stem == s)));
+            // Windows keeps icons that aren't pinned to the taskbar behind its chevron, whose
+            // flyout can't be opened without Explorer's tray; leave them off the bar too.
+            if m.is_some_and(|r| !r.promoted) {
+                hidden += 1;
+                return None;
+            }
+            let image = m.and_then(|r| r.snapshot.clone()).or_else(|| {
+                PICTURES.with(|c| c.borrow_mut().entry(k.hicon).or_insert_with(|| crate::icons::hicon_data_url(k.hicon, 32)).clone())
+            });
+            Some(TrayIcon {
+                id: format!("{KNOWN}{}", k.key),
+                tooltip: k.tip.trim().to_string(),
+                image,
+                icon_key: k.exe.map(|p| format!("path:{p}")),
+            })
+        })
+        .collect();
+    PICTURES.with(|c| c.borrow_mut().retain(|h, _| live.contains(h)));
+    let icons: Vec<TrayIcon> = icons;
+    let pictured = icons.iter().filter(|i| i.image.is_some()).count();
+    let summary = (icons.len(), pictured, hidden);
+    if LAST_REMEMBERED.lock().unwrap().replace(summary) != Some(summary) {
+        crate::dlog!(
+            "tray: Explorer's tray reads empty; showing {} pinned icons the stand-in heard of ({} with pictures, {} hidden left off)",
+            summary.0,
+            summary.1,
+            summary.2
+        );
+    }
+    TrayState { icons, has_overflow: hidden > 0, unavailable: false }
+}
+
 /// Forward a click to a tray icon: `button` is "left" or "right"; "overflow" opens the
 /// Windows hidden-icons flyout, moved next to the bar at screen-x `center` when given.
 pub fn click(id: String, button: String, center: Option<i32>) {
     let Some(w) = WORKER.get() else { return };
     w.run(move || {
+        if let Some(key) = id.strip_prefix(KNOWN) {
+            let right = button == "right";
+            if !crate::notify::click_known(key, right) && !right {
+                let exe = crate::notify::known().into_iter().find(|k| k.key == key).and_then(|k| k.exe);
+                if let Some(exe) = exe {
+                    crate::notify::show_program(&exe);
+                }
+            }
+            refresh();
+            return;
+        }
         let Ok(Some(list)) = buttons() else { return };
+        if button == "overflow" && !list.iter().any(|b| b.overflow) && !list.iter().any(|b| !b.overflow) {
+            // Explorer's tray can't be read, so neither can its chevron: restart Explorer.
+            restart_explorer_then_open(center);
+            return;
+        }
         let target = list.into_iter().find(|b| if button == "overflow" { b.overflow } else { !b.overflow && b.id == id });
         let Some(b) = target else { return };
         if button == "left" {
@@ -224,6 +298,73 @@ pub fn click(id: String, button: String, center: Option<i32>) {
         }
         refresh();
     });
+}
+
+/// Restart Explorer (its tray stopped answering UI Automation), wait for its tray to come
+/// back, then open the hidden-icons flyout as a click on the chevron would have.
+fn restart_explorer_then_open(center: Option<i32>) {
+    use windows::Win32::Foundation::{CloseHandle, LPARAM, WAIT_OBJECT_0, WPARAM};
+    use windows::Win32::System::Threading::{
+        OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+    let Some(tray) = crate::taskbar::primary_tray() else { return };
+    let pid = crate::win::window_pid(tray);
+    crate::dlog!("tray: Explorer's tray can't be read; restarting Explorer (pid {pid}) for its hidden-icons flyout");
+    unsafe {
+        let Ok(proc) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) else {
+            crate::dlog!("tray: can't open Explorer to restart it");
+            return;
+        };
+        // The taskbar's "Exit Explorer" command (Ctrl+Shift+right-click) lets it close cleanly.
+        let _ = PostMessageW(Some(tray), 0x5B4, WPARAM(0), LPARAM(0));
+        if WaitForSingleObject(proc, 4000) != WAIT_OBJECT_0 {
+            let _ = TerminateProcess(proc, 1);
+            let _ = WaitForSingleObject(proc, 4000);
+        }
+        let _ = CloseHandle(proc);
+    }
+    // Windows starts the shell again by itself after a crash, but not after a clean exit.
+    let back = |within: Duration| {
+        let start = Instant::now();
+        while start.elapsed() < within {
+            if crate::taskbar::primary_tray().is_some_and(|h| crate::win::window_pid(h) != pid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        false
+    };
+    if !back(Duration::from_secs(3)) {
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let exe = crate::win::wide("explorer.exe");
+        unsafe {
+            ShellExecuteW(None, PCWSTR::null(), PCWSTR(exe.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        }
+        if !back(Duration::from_secs(10)) {
+            crate::dlog!("tray: Explorer didn't come back");
+            return;
+        }
+    }
+    // Its tray fills in a moment after the taskbar appears.
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(15) {
+        std::thread::sleep(Duration::from_millis(300));
+        let Ok(Some(list)) = buttons() else { continue };
+        let Some(chevron) = list.into_iter().find(|b| b.overflow) else { continue };
+        crate::dlog!("tray: Explorer is back after {} ms; opening its hidden-icons flyout", start.elapsed().as_millis());
+        refresh();
+        let r = unsafe { chevron.el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).and_then(|p| p.Invoke()) };
+        if let Err(e) = r {
+            crate::dlog!("tray click (overflow): {e}");
+        } else if let Some(c) = center {
+            move_flyout(c);
+        }
+        return;
+    }
+    crate::dlog!("tray: Explorer restarted but its tray still can't be read");
+    refresh();
 }
 
 /// Windows places the hidden-icons flyout over its own (hidden) taskbar; move it next to ours.

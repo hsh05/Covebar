@@ -30,6 +30,19 @@ struct Icon {
     msg: u32,
     version: u32,
     tip: String,
+    /// The icon's picture (a handle any process can draw), 0 until the app sends one.
+    hicon: isize,
+    /// The app hid it (NIS_HIDDEN).
+    hidden: bool,
+}
+
+/// A tray icon as the stand-in window heard of it, for when Explorer's tray can't be read.
+pub struct Known {
+    /// Stable while the icon lives: its GUID, or its window and id.
+    pub key: String,
+    pub tip: String,
+    pub exe: Option<String>,
+    pub hicon: isize,
 }
 
 static ICONS: Mutex<Vec<Icon>> = Mutex::new(Vec::new());
@@ -43,7 +56,10 @@ const NIM_MODIFY: u32 = 1;
 const NIM_DELETE: u32 = 2;
 const NIM_SETVERSION: u32 = 4;
 const NIF_MESSAGE: u32 = 0x1;
+const NIF_ICON: u32 = 0x2;
 const NIF_TIP: u32 = 0x4;
+const NIF_STATE: u32 = 0x8;
+const NIS_HIDDEN: u32 = 0x1;
 const NIF_GUID: u32 = 0x20;
 const NIN_SELECT: u32 = WM_USER;
 const TIMER_SYNC: usize = 1;
@@ -175,8 +191,11 @@ const OFF_HWND: usize = 12;
 const OFF_UID: usize = 16;
 const OFF_FLAGS: usize = 20;
 const OFF_CALLBACK: usize = 24;
+const OFF_ICON: usize = 28;
 const OFF_TIP: usize = 32;
 const TIP_LEN: usize = 128;
+const OFF_STATE: usize = 288;
+const OFF_STATE_MASK: usize = 292;
 const OFF_VERSION: usize = 808;
 const OFF_GUID: usize = 944;
 
@@ -219,7 +238,7 @@ fn record(d: &[u8]) {
             let i = match pos {
                 Some(p) => &mut icons[p],
                 None => {
-                    icons.push(Icon { hwnd, uid, guid, msg: 0, version: 0, tip: String::new() });
+                    icons.push(Icon { hwnd, uid, guid, msg: 0, version: 0, tip: String::new(), hicon: 0, hidden: false });
                     icons.last_mut().unwrap()
                 }
             };
@@ -235,6 +254,15 @@ fn record(d: &[u8]) {
             }
             if flags & NIF_TIP != 0 {
                 i.tip = text_at(d, OFF_TIP, TIP_LEN);
+            }
+            if flags & NIF_ICON != 0 {
+                i.hicon = u32_at(d, OFF_ICON).unwrap_or(0) as i32 as isize;
+            }
+            if flags & NIF_STATE != 0 {
+                let (state, mask) = (u32_at(d, OFF_STATE).unwrap_or(0), u32_at(d, OFF_STATE_MASK).unwrap_or(0));
+                if mask & NIS_HIDDEN != 0 {
+                    i.hidden = state & NIS_HIDDEN != 0;
+                }
             }
         }
         _ => {}
@@ -254,6 +282,40 @@ fn norm(s: &str) -> String {
 /// File name of a program path, lowercased.
 fn exe_name(path: &str) -> String {
     path.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase()
+}
+
+fn icon_key(i: &Icon) -> String {
+    match i.guid {
+        Some(g) => format!("{g:?}"),
+        None => format!("{:x}:{}", i.hwnd, i.uid),
+    }
+}
+
+/// The icons apps have shown, in the order they added them. Empty while the stand-in is off.
+pub fn known() -> Vec<Known> {
+    if HOST.load(Ordering::SeqCst) <= 0 {
+        return Vec::new();
+    }
+    let icons: Vec<Icon> = ICONS.lock().unwrap().iter().filter(|i| !i.hidden && i.hicon != 0).cloned().collect();
+    icons
+        .iter()
+        .filter(|i| unsafe { IsWindow(Some(HWND(i.hwnd as *mut _))).as_bool() })
+        .map(|i| Known {
+            key: icon_key(i),
+            tip: i.tip.clone(),
+            exe: crate::win::process_path(crate::win::window_pid(HWND(i.hwnd as *mut _))),
+            hicon: i.hicon,
+        })
+        .collect()
+}
+
+/// Click a `known()` icon the way the taskbar does: left, or right for its menu.
+pub fn click_known(key: &str, right: bool) -> bool {
+    let icon = ICONS.lock().unwrap().iter().find(|i| icon_key(i) == key && i.msg != 0).cloned();
+    let Some(i) = icon else { return false };
+    crate::dlog!("tray click: {} on a remembered icon (program {})", if right { "right" } else { "left" }, icon_exe(&i));
+    send_click(&i, right);
+    true
 }
 
 fn icon_exe(i: &Icon) -> String {
@@ -380,6 +442,12 @@ pub fn left_click(tooltip: &str, nth: usize, exe: Option<&str>) -> bool {
         return false;
     };
     crate::dlog!("tray click: sending a click (version {}, tooltip set: {}, program {})", i.version, !i.tip.is_empty(), icon_exe(&i));
+    send_click(&i, false);
+    true
+}
+
+/// Send an icon the mouse messages the taskbar sends it for a left or right click.
+fn send_click(i: &Icon, right: bool) {
     let h = HWND(i.hwnd as *mut _);
     unsafe {
         let _ = AllowSetForegroundWindow(crate::win::window_pid(h));
@@ -395,11 +463,18 @@ pub fn left_click(tooltip: &str, nth: usize, exe: Option<&str>) -> bool {
             };
             let _ = SendNotifyMessageW(h, i.msg, WPARAM(wp), LPARAM(lp));
         };
-        send(WM_LBUTTONDOWN);
-        send(WM_LBUTTONUP);
-        if i.version >= 4 {
-            send(NIN_SELECT);
+        if right {
+            send(WM_RBUTTONDOWN);
+            send(WM_RBUTTONUP);
+            if i.version >= 4 {
+                send(WM_CONTEXTMENU);
+            }
+        } else {
+            send(WM_LBUTTONDOWN);
+            send(WM_LBUTTONUP);
+            if i.version >= 4 {
+                send(NIN_SELECT);
+            }
         }
     }
-    true
 }

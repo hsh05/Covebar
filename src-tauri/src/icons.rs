@@ -7,9 +7,10 @@ use std::sync::Mutex;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HGDIOBJ,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDIBits, GetObjectW, SelectObject,
+    BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HGDIOBJ,
 };
+use windows::Win32::UI::WindowsAndMessaging::{DrawIconEx, DI_NORMAL, HICON};
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{
     IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY,
@@ -118,6 +119,44 @@ fn shell_icon_png(parsing: &str, size: i32) -> Option<Vec<u8>> {
 }
 
 use image::ImageEncoder;
+
+/// An icon handle (e.g. a tray icon's, which any process may draw) as a PNG data URL.
+pub fn hicon_data_url(hicon: isize, size: i32) -> Option<String> {
+    if hicon == 0 {
+        return None;
+    }
+    unsafe {
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size,
+                biHeight: -size,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let dc = CreateCompatibleDC(None);
+        let mut bits = std::ptr::null_mut();
+        let Ok(hbmp) = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = DeleteDC(dc);
+            return None;
+        };
+        let old = SelectObject(dc, HGDIOBJ(hbmp.0));
+        // Drawn onto a transparent 32-bit bitmap, the result is premultiplied like the shell's.
+        let drawn = DrawIconEx(dc, 0, 0, HICON(hicon as *mut _), size, size, 0, None, DI_NORMAL).is_ok();
+        SelectObject(dc, old);
+        let _ = DeleteDC(dc);
+        let rgba = if drawn { hbitmap_rgba(hbmp) } else { None };
+        let _ = DeleteObject(HGDIOBJ(hbmp.0));
+        let (w, h, px) = rgba?;
+        let mut out = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut out).write_image(&px, w, h, image::ExtendedColorType::Rgba8).ok()?;
+        Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(out)))
+    }
+}
 
 unsafe fn hbitmap_rgba(hbmp: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
     let mut bm = BITMAP::default();
