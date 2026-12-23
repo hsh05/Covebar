@@ -129,7 +129,25 @@ pub fn primary_monitor() -> HMONITOR {
     unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) }
 }
 
+/// The monitor the pointer is on.
+pub fn cursor_monitor() -> HMONITOR {
+    let mut p = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+        MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY)
+    }
+}
+
 pub fn monitor_rect(m: HMONITOR) -> RECT {
+    monitor_info(m).rcMonitor
+}
+
+/// The monitor without the space taskbars and docked bars reserve.
+pub fn work_area(m: HMONITOR) -> RECT {
+    monitor_info(m).rcWork
+}
+
+fn monitor_info(m: HMONITOR) -> MONITORINFO {
     let mut mi = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -137,7 +155,7 @@ pub fn monitor_rect(m: HMONITOR) -> RECT {
     unsafe {
         let _ = GetMonitorInfoW(m, &mut mi);
     }
-    mi.rcMonitor
+    mi
 }
 
 pub fn monitor_scale(m: HMONITOR) -> f64 {

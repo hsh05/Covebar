@@ -19,8 +19,8 @@ use windows::Win32::Graphics::Dwm::{
 /// Popups draw their own surface so they can animate in and out smoothly.
 pub const PAD: f64 = 16.0;
 
-/// Popups that must open instantly are made at start-up. The tour and the timer alarm are
-/// rare, so they are made when needed and closed again after: each webview costs ~40 MB.
+/// Popups that must open instantly are made at start-up (TunePeek's when it is turned on). The
+/// tour and the timer alarm are rare, so they are made when needed and closed again after: each webview costs ~40 MB.
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     for (label, w, h) in [("card", 320.0, 360.0), ("preview", 240.0, 180.0), ("menu", 240.0, 200.0), ("osd", OSD_SIZE, OSD_SIZE)] {
         build(app, label, w, h)?;
@@ -40,6 +40,8 @@ fn build(app: &AppHandle, label: &str, w: f64, h: f64) -> tauri::Result<()> {
             .shadow(false)
             .visible(false)
             .focused(false)
+            // The flyout is used while typing elsewhere: clicking it mustn't take the focus.
+            .focusable(label != crate::tunepeek::LABEL)
             .inner_size(w, h)
             .disable_drag_drop_handler()
             .build()?;
@@ -66,7 +68,7 @@ enum Lazy {
 static LAZY: std::sync::Mutex<Vec<(&'static str, Lazy)>> = std::sync::Mutex::new(Vec::new());
 
 /// Run `then` with the window once its page is listening, making the window first if needed.
-fn with_lazy(app: &AppHandle, label: &'static str, w: f64, h: f64, then: impl FnOnce(&AppHandle, tauri::WebviewWindow) + Send + 'static) {
+pub(crate) fn with_lazy(app: &AppHandle, label: &'static str, w: f64, h: f64, then: impl FnOnce(&AppHandle, tauri::WebviewWindow) + Send + 'static) {
     let mut lazy = LAZY.lock().unwrap();
     match lazy.iter_mut().find(|(l, _)| *l == label) {
         Some((_, Lazy::Ready)) => {
@@ -87,6 +89,11 @@ fn with_lazy(app: &AppHandle, label: &'static str, w: f64, h: f64, then: impl Fn
                     match build(&app, label, w, h) {
                         Ok(()) => return,
                         Err(e) => {
+                            // The one already there became ready after all (dropped and wanted
+                            // again while it was loading): that's the window we need.
+                            if LAZY.lock().unwrap().iter().any(|(l, s)| *l == label && matches!(s, Lazy::Ready)) {
+                                return;
+                            }
                             crate::dlog!("popup {label}: {e}");
                             std::thread::sleep(Duration::from_millis(100));
                         }
@@ -102,7 +109,14 @@ fn with_lazy(app: &AppHandle, label: &'static str, w: f64, h: f64, then: impl Fn
 pub fn popup_ready(app: &AppHandle, label: &str) {
     let queued = {
         let mut lazy = LAZY.lock().unwrap();
-        let Some((_, state)) = lazy.iter_mut().find(|(l, _)| *l == label) else { return };
+        let Some((_, state)) = lazy.iter_mut().find(|(l, _)| *l == label) else {
+            drop(lazy);
+            // Dropped while its page was still loading: nobody wants it any more.
+            if let Some(w) = app.get_webview_window(label) {
+                let _ = w.destroy();
+            }
+            return;
+        };
         match std::mem::replace(state, Lazy::Ready) {
             Lazy::Creating(q) => q,
             Lazy::Ready => Vec::new(),
@@ -116,7 +130,7 @@ pub fn popup_ready(app: &AppHandle, label: &str) {
 }
 
 /// Close a made-on-demand popup, freeing its webview.
-fn drop_lazy(app: &AppHandle, label: &str) {
+pub(crate) fn drop_lazy(app: &AppHandle, label: &str) {
     LAZY.lock().unwrap().retain(|(l, _)| *l != label);
     if let Some(w) = app.get_webview_window(label) {
         let _ = w.destroy();

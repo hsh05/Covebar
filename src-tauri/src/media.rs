@@ -49,8 +49,13 @@ const EXPECT_FOR: Duration = Duration::from_millis(2500);
 static SEEKED: Mutex<Option<(f64, f64, Instant)>> = Mutex::new(None);
 const SEEK_FOR: Duration = Duration::from_millis(4000);
 
-fn now_ms() -> f64 {
+pub(crate) fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
+}
+
+/// 100 ns ticks since 1601 -> unix ms.
+pub(crate) fn unix_ms(ticks: i64) -> f64 {
+    (ticks - 116_444_736_000_000_000) as f64 / 10_000.0
 }
 
 struct Ctx {
@@ -114,7 +119,7 @@ fn session() -> windows::core::Result<Option<Session>> {
     })
 }
 
-fn source_name(aumid: &str) -> String {
+pub(crate) fn source_name(aumid: &str) -> String {
     crate::icons::display_name(&format!("shell:AppsFolder\\{aumid}")).unwrap_or_else(|| {
         let s = aumid.rsplit(['\\', '!']).next().unwrap_or(aumid);
         s.trim_end_matches(".exe").to_string()
@@ -134,8 +139,7 @@ fn read() -> windows::core::Result<Option<MediaInfo>> {
     let end = ticks(timeline.EndTime()?);
     let position = (ticks(timeline.Position()?) - start).max(0.0);
     let updated = timeline.LastUpdatedTime()?.UniversalTime;
-    // 100 ns ticks since 1601 -> unix ms.
-    let updated_at = (updated - 116_444_736_000_000_000) as f64 / 10_000.0;
+    let updated_at = unix_ms(updated);
 
     let title = props.Title()?.to_string();
     let artist = props.Artist()?.to_string();
@@ -174,7 +178,7 @@ fn read() -> windows::core::Result<Option<MediaInfo>> {
     }))
 }
 
-fn read_art(r: &windows::Storage::Streams::IRandomAccessStreamReference) -> windows::core::Result<String> {
+pub(crate) fn read_art(r: &windows::Storage::Streams::IRandomAccessStreamReference) -> windows::core::Result<String> {
     let stream = r.OpenReadAsync()?.get()?;
     let size = stream.Size()? as u32;
     let ct = stream.ContentType().map(|c| c.to_string()).unwrap_or_default();

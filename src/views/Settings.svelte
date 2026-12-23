@@ -8,13 +8,14 @@
   import { hotkeyStatus } from "../lib/live.svelte";
   import { presetLabel } from "../lib/format";
   import ShortcutRecorder from "./ShortcutRecorder.svelte";
+  import Addons from "./Addons.svelte";
 
   let appName = $state("Covebar");
   let version = $state("");
   getName().then((n) => (appName = n));
   getVersion().then((v) => (version = v));
 
-  const sections = ["General", "Appearance", "Widgets", "Shortcuts", "Clock", "Timer", "About"] as const;
+  const sections = ["General", "Appearance", "Widgets", "Add-ons", "Shortcuts", "Clock", "Timer", "About"] as const;
   let section = $state<(typeof sections)[number]>("General");
   // Opened from the bar for a particular page (the update offer opens About).
   const goTo = (name: string | null) => {
@@ -108,12 +109,14 @@
 
   // ---- shortcuts and timer presets
   const keys = hotkeyStatus();
-  const DEFAULT_KEYS: Record<ShortcutName, string> = {
+  // TunePeek's shortcut is on the Add-ons page.
+  type BarShortcut = Exclude<ShortcutName, "tunePeek">;
+  const DEFAULT_KEYS: Record<BarShortcut, string> = {
     micMute: "Win+Alt+M",
     speakerMute: "Win+Alt+S",
     focusBar: "Win+Alt+Q",
   };
-  const SHORTCUTS: [ShortcutName, string, string][] = [
+  const SHORTCUTS: [BarShortcut, string, string][] = [
     ["micMute", "Mute microphone", "Turns your microphone on or off"],
     ["speakerMute", "Mute speakers", "Turns the sound output on or off"],
     ["focusBar", "Focus the bar", "Then use the arrow keys, Enter to open, the Menu key for options and Esc to leave"],
@@ -302,6 +305,8 @@
       {@render widgetList("shown", shown)}
       <h2>Hidden</h2>
       {@render widgetList("hidden", hidden)}
+    {:else if section === "Add-ons"}
+      <Addons {set} />
     {:else if section === "Shortcuts"}
       <div class="group">
         {#each SHORTCUTS as [key, label, hint] (key)}
@@ -539,36 +544,6 @@
   }
   .error {
     color: var(--danger);
-  }
-  .switch {
-    appearance: none;
-    flex: none;
-    width: 40px;
-    height: 20px;
-    border-radius: 10px;
-    border: 1px solid var(--text-dim);
-    position: relative;
-    transition: background-color 120ms;
-    margin: 0;
-  }
-  .switch::after {
-    content: "";
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--text-dim);
-    transition: transform 140ms ease;
-  }
-  .switch:checked {
-    background: var(--accent);
-    border-color: var(--accent);
-  }
-  .switch:checked::after {
-    background: var(--accent-text);
-    transform: translateX(20px);
   }
   .seg {
     display: flex;

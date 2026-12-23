@@ -7,7 +7,15 @@
     fallback,
     status,
     onchange,
-  }: { value: string; fallback: string; status: HotkeyState; onchange: (v: string) => void } = $props();
+    mouse = false,
+  }: {
+    value: string;
+    fallback: string;
+    status: HotkeyState;
+    onchange: (v: string) => void;
+    /** Also take the mouse's side buttons, with or without modifiers. */
+    mouse?: boolean;
+  } = $props();
 
   let recording = $state(false);
   let held = $state<string[]>([]);
@@ -91,6 +99,19 @@
     onchange([...mods, key].join("+"));
     stop();
   }
+  const isSide = (e: MouseEvent) => mouse && recording && (e.button === 3 || e.button === 4);
+  function mousedown(e: MouseEvent) {
+    if (!isSide(e)) return;
+    e.preventDefault();
+    const mods = MODS.filter(([k]) => e[k as keyof MouseEvent]).map(([, n]) => n);
+    onchange([...mods, e.button === 3 ? "Mouse4" : "Mouse5"].join("+"));
+    // Stay in recording mode until the release, so the webview doesn't go back a page.
+  }
+  function mouseup(e: MouseEvent) {
+    if (!isSide(e)) return;
+    e.preventDefault();
+    stop();
+  }
   function keyup(e: KeyboardEvent) {
     if (recording) held = MODS.filter(([k]) => e[k]).map(([, n]) => n);
   }
@@ -104,7 +125,7 @@
   };
 </script>
 
-<svelte:window onkeydown={keydown} onkeyup={keyup} />
+<svelte:window onkeydown={keydown} onkeyup={keyup} onmousedown={mousedown} onmouseup={mouseup} />
 
 <div class="rec">
   <button class="keys" class:recording onclick={() => (recording ? stop() : start())} onblur={stop}>

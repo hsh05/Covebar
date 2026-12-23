@@ -59,6 +59,59 @@ pub enum Align {
     Left,
 }
 
+/// Where on the screen TunePeek's flyout opens.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    Center,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Monitor {
+    Cursor,
+    Primary,
+}
+
+/// The TunePeek add-on. Its shortcut is in `Hotkeys`.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TunePeek {
+    pub enabled: bool,
+    pub corner: Corner,
+    /// Distance to the screen edges, in device-independent pixels.
+    pub margin: u32,
+    pub monitor: Monitor,
+    /// Close after this long without the pointer on it; 0 = never.
+    pub auto_hide_secs: u32,
+    pub lyrics: bool,
+    /// Tint the card with the cover's color.
+    pub accent: bool,
+    /// Comma-separated words matched against the player's app id; empty = every player.
+    pub sources: String,
+}
+
+impl Default for TunePeek {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            corner: Corner::BottomRight,
+            margin: 16,
+            monitor: Monitor::Cursor,
+            auto_hide_secs: 5,
+            lyrics: true,
+            accent: true,
+            sources: "spotify".into(),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetEntry {
@@ -92,6 +145,9 @@ pub struct Settings {
     pub currency_favorites: Vec<String>,
     /// The first-run tour was finished or skipped.
     pub tour_done: bool,
+    pub tune_peek: TunePeek,
+    /// The HoverConvert add-on is on.
+    pub hover_convert: bool,
 }
 
 /// Global shortcuts, as strings like "Win+Alt+M". Empty disables one.
@@ -102,6 +158,8 @@ pub struct Hotkeys {
     pub speaker_mute: String,
     /// Move keyboard focus to the bar.
     pub focus_bar: String,
+    /// Open TunePeek's flyout; can also be a mouse side button, like "Ctrl+Mouse4".
+    pub tune_peek: String,
     /// Win+1 … Win+9 open the apps on the bar.
     pub win_numbers: bool,
 }
@@ -112,6 +170,7 @@ impl Default for Hotkeys {
             mic_mute: "Win+Alt+M".into(),
             speaker_mute: "Win+Alt+S".into(),
             focus_bar: "Win+Alt+Q".into(),
+            tune_peek: "Ctrl+Alt+M".into(),
             win_numbers: true,
         }
     }
@@ -142,6 +201,8 @@ impl Default for Settings {
             currency_quote: "AED".into(),
             currency_favorites: vec!["GBP".into()],
             tour_done: false,
+            tune_peek: TunePeek::default(),
+            hover_convert: false,
         }
     }
 }
@@ -188,6 +249,17 @@ impl Settings {
         self.currency_favorites.retain(|c| c.len() == 3 && c.chars().all(|ch| ch.is_ascii_alphabetic()));
         self.currency_favorites.dedup();
         self.currency_favorites.truncate(8);
+        self.tune_peek.margin = self.tune_peek.margin.min(400);
+        self.tune_peek.auto_hide_secs = self.tune_peek.auto_hide_secs.min(120);
+    }
+
+    /// The shortcuts to register: those of add-ons that are off are left out.
+    pub fn active_hotkeys(&self) -> Hotkeys {
+        let mut h = self.hotkeys.clone();
+        if !self.tune_peek.enabled {
+            h.tune_peek.clear();
+        }
+        h
     }
 
     /// The widget is on the bar.
@@ -289,6 +361,28 @@ mod tests {
         s.normalize();
         assert!(s.has_widget("timer"));
         assert!(!ids(&s).contains(&"stopwatch"));
+    }
+
+    #[test]
+    fn settings_from_before_the_add_ons_keep_them_off() {
+        let s: Settings = serde_json::from_str(r#"{ "hotkeys": { "micMute": "Alt+F1" } }"#).unwrap();
+        assert!(!s.tune_peek.enabled && !s.hover_convert);
+        assert_eq!(s.hotkeys.mic_mute, "Alt+F1");
+        assert_eq!(s.hotkeys.tune_peek, "Ctrl+Alt+M");
+        assert_eq!(s.active_hotkeys().tune_peek, "");
+    }
+
+    #[test]
+    fn tunepeek_settings_match_the_frontend() {
+        let s: Settings = serde_json::from_str(
+            r#"{ "tunePeek": { "enabled": true, "corner": "top-center", "monitor": "primary", "margin": 9999, "autoHideSecs": 0 } }"#,
+        )
+        .unwrap();
+        assert_eq!((s.tune_peek.corner, s.tune_peek.monitor), (Corner::TopCenter, Monitor::Primary));
+        assert_eq!(s.active_hotkeys().tune_peek, "Ctrl+Alt+M");
+        let mut s = s;
+        s.normalize();
+        assert_eq!((s.tune_peek.margin, s.tune_peek.auto_hide_secs), (400, 0));
     }
 
     #[test]

@@ -22,6 +22,7 @@ mod autohide;
 mod brightness;
 mod dock;
 mod hotkeys;
+mod hoverconvert;
 mod update;
 mod winkeys;
 mod icons;
@@ -32,6 +33,7 @@ mod state;
 mod taskbar;
 mod timers;
 mod tray;
+mod tunepeek;
 mod net;
 mod notify;
 mod currency;
@@ -85,8 +87,14 @@ fn set_settings(app: AppHandle, state: State<AppState>, mut settings: Settings) 
         dock::place(&app);
     }
     winkeys::set_enabled(settings.hotkeys.win_numbers && settings.has_widget("apps"));
-    if old.hotkeys != settings.hotkeys {
-        hotkeys::update(settings.hotkeys.clone());
+    if old.active_hotkeys() != settings.active_hotkeys() {
+        hotkeys::update(settings.active_hotkeys());
+    }
+    if old.tune_peek != settings.tune_peek {
+        tunepeek::apply(&app, &settings.tune_peek);
+    }
+    if old.hover_convert != settings.hover_convert {
+        hoverconvert::set_enabled(settings.hover_convert);
     }
     if old.autostart != settings.autostart && !cfg!(debug_assertions) {
         let al = app.autolaunch();
@@ -404,6 +412,66 @@ fn refresh_claude() {
     claude::refresh();
 }
 
+// ---------------------------------------------------------------- add-ons
+
+#[tauri::command]
+fn tunepeek_toggle(app: AppHandle) {
+    tunepeek::toggle(&app);
+}
+
+#[tauri::command]
+fn tunepeek_hide(app: AppHandle) {
+    tunepeek::hide(&app);
+}
+
+#[tauri::command]
+fn tunepeek_command(app: AppHandle, source: String, action: String) {
+    tunepeek::command(app, source, action);
+}
+
+#[tauri::command]
+fn tunepeek_seek(source: String, seconds: f64) {
+    tunepeek::seek(source, seconds);
+}
+
+#[tauri::command]
+async fn tunepeek_lyrics(artist: String, title: String, album: String, duration: u32) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || tunepeek::fetch_lyrics(&artist, &title, &album, duration))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn get_hoverconvert() -> hoverconvert::State {
+    hoverconvert::current()
+}
+
+#[tauri::command]
+fn hoverconvert_retry(state: State<AppState>) {
+    if state.settings.lock().unwrap().hover_convert {
+        hoverconvert::set_enabled(true);
+    }
+}
+
+#[tauri::command]
+fn hoverconvert_update(state: State<AppState>) {
+    if state.settings.lock().unwrap().hover_convert {
+        hoverconvert::update();
+    }
+}
+
+#[tauri::command]
+fn hoverconvert_command(what: String) {
+    hoverconvert::command(&what);
+}
+
+#[tauri::command]
+fn open_hoverconvert_logs() {
+    if let Some(d) = std::env::var_os("LOCALAPPDATA") {
+        apps::launch(&std::path::Path::new(&d).join("HoverConvert").to_string_lossy());
+    }
+}
+
 #[tauri::command]
 fn pause_hotkeys(paused: bool) {
     hotkeys::set_paused(paused);
@@ -519,7 +587,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     brightness::start(handle.clone());
     recycle::start(handle.clone());
     timers::start(handle.clone(), config_dir.join("timers.json"));
-    hotkeys::start(handle.clone(), settings.hotkeys.clone());
+    hotkeys::start(handle.clone(), settings.active_hotkeys());
     winkeys::start(settings.hotkeys.win_numbers && settings.has_widget("apps"));
     tray::start(handle.clone());
     temps::start(handle.clone());
@@ -527,6 +595,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     claude::start(handle.clone());
     autohide::start(handle.clone());
     update::start(handle.clone());
+    tunepeek::apply(&handle, &settings.tune_peek);
+    hoverconvert::start(handle.clone(), app.path().app_local_data_dir()?.join("hoverconvert"), settings.hover_convert);
     if !settings.tour_done {
         // Give the bar a moment to settle before the tour points at it.
         let h = handle.clone();
@@ -650,6 +720,16 @@ fn main() {
             popup_ready,
             get_hotkey_status,
             pause_hotkeys,
+            tunepeek_toggle,
+            tunepeek_hide,
+            tunepeek_command,
+            tunepeek_seek,
+            tunepeek_lyrics,
+            get_hoverconvert,
+            hoverconvert_retry,
+            hoverconvert_update,
+            hoverconvert_command,
+            open_hoverconvert_logs,
             open_settings,
             open_settings_at,
             take_settings_section,

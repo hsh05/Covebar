@@ -1,7 +1,8 @@
-//! Global shortcuts (mute mic / mute speakers / focus the bar) through RegisterHotKey on a
+//! Global shortcuts (mute mic / mute speakers / focus the bar / TunePeek) through RegisterHotKey on a
 //! dedicated thread. Win+number is handled separately, in `winkeys`.
 
 use crate::settings::Hotkeys;
+use crate::tunepeek::mouse;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -16,8 +17,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_HOTKEY,
 };
 
-const ACTIONS: [&str; 3] = ["micMute", "speakerMute", "focusBar"];
+const ACTIONS: [&str; 4] = ["micMute", "speakerMute", "focusBar", "tunePeek"];
 const WM_RELOAD: u32 = WM_APP + 1;
+/// wParam 1: take Esc, 0: give it back.
+const WM_ESCAPE: u32 = WM_APP + 2;
+const ESCAPE_ID: i32 = 100;
 
 /// Per action: "ok", "off" (no shortcut), "invalid" or "taken" (another app owns it).
 #[derive(Serialize, Clone, Default, Debug)]
@@ -26,6 +30,7 @@ pub struct HotkeyStatus {
     pub mic_mute: String,
     pub speaker_mute: String,
     pub focus_bar: String,
+    pub tune_peek: String,
 }
 
 static THREAD: OnceLock<u32> = OnceLock::new();
@@ -49,9 +54,17 @@ pub fn start(app: AppHandle, keys: Hotkeys) {
                     Some(&"micMute") => crate::audio::toggle_mute("input"),
                     Some(&"speakerMute") => crate::audio::toggle_mute("output"),
                     Some(&"focusBar") => crate::dock::focus_bar(&app),
+                    Some(&"tunePeek") => crate::tunepeek::toggle(&app),
+                    None if msg.wParam.0 == ESCAPE_ID as usize => crate::tunepeek::hide(&app),
                     _ => {}
                 },
                 WM_RELOAD => apply(&app),
+                WM_ESCAPE => {
+                    let _ = UnregisterHotKey(None, ESCAPE_ID);
+                    if msg.wParam.0 == 1 {
+                        let _ = RegisterHotKey(None, ESCAPE_ID, MOD_NOREPEAT, 0x1B);
+                    }
+                }
                 _ => {
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
@@ -74,6 +87,15 @@ pub fn update(keys: Hotkeys) {
     }
 }
 
+/// Close the flyout with Esc from anywhere, for as long as it is open.
+pub fn watch_escape(on: bool) {
+    if let Some(&id) = THREAD.get() {
+        unsafe {
+            let _ = PostThreadMessageW(id, WM_ESCAPE, WPARAM(on as usize), LPARAM(0));
+        }
+    }
+}
+
 pub fn set_paused(paused: bool) {
     PAUSED.store(paused, Ordering::SeqCst);
     if let Some(&id) = THREAD.get() {
@@ -89,6 +111,7 @@ pub fn status() -> HotkeyStatus {
 
 /// Runs on the hotkey thread (hotkeys belong to the thread that registered them).
 fn apply(app: &AppHandle) {
+    mouse::bind(None);
     if PAUSED.load(Ordering::SeqCst) {
         for i in 0..ACTIONS.len() {
             unsafe {
@@ -99,12 +122,15 @@ fn apply(app: &AppHandle) {
     }
     let keys = WANTED.lock().unwrap().clone().unwrap_or_default();
     let mut result = Vec::new();
-    for (i, combo) in [&keys.mic_mute, &keys.speaker_mute, &keys.focus_bar].into_iter().enumerate() {
+    for (i, combo) in [&keys.mic_mute, &keys.speaker_mute, &keys.focus_bar, &keys.tune_peek].into_iter().enumerate() {
         unsafe {
             let _ = UnregisterHotKey(None, i as i32);
         }
         let st = if combo.trim().is_empty() {
             "off"
+        } else if let Some(m) = mouse::parse(combo).filter(|_| ACTIONS[i] == "tunePeek") {
+            mouse::bind(Some(m));
+            "ok"
         } else if let Some((mods, vk)) = parse(combo) {
             match unsafe { RegisterHotKey(None, i as i32, mods | MOD_NOREPEAT, vk) } {
                 Ok(()) => "ok",
@@ -122,6 +148,7 @@ fn apply(app: &AppHandle) {
         mic_mute: result[0].clone(),
         speaker_mute: result[1].clone(),
         focus_bar: result[2].clone(),
+        tune_peek: result[3].clone(),
     };
     *STATUS.lock().unwrap() = Some(st.clone());
     let _ = app.emit("hotkeys-status", st);
