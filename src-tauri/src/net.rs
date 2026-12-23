@@ -26,6 +26,22 @@ fn err(what: &str) -> String {
 
 /// GET `url` with extra `headers`, giving up after `timeout_ms` per step.
 pub fn get(url: &str, headers: &[(&str, &str)], timeout_ms: i32) -> Result<Response, String> {
+    let mut body = Vec::new();
+    let status = stream(url, headers, timeout_ms, |chunk| {
+        body.extend_from_slice(chunk);
+        if body.len() > 4 << 20 { Err("response too large".into()) } else { Ok(()) }
+    })?;
+    Ok(Response { status, body })
+}
+
+/// Like `get`, but hands the body to `sink` as it arrives (an error from it stops the
+/// download) and returns the status. The body of an error page goes to `sink` too.
+pub fn stream(
+    url: &str,
+    headers: &[(&str, &str)],
+    timeout_ms: i32,
+    mut sink: impl FnMut(&[u8]) -> Result<(), String>,
+) -> Result<u32, String> {
     let (secure, rest) = if let Some(r) = url.strip_prefix("https://") {
         (true, r)
     } else if let Some(r) = url.strip_prefix("http://") {
@@ -95,23 +111,19 @@ pub fn get(url: &str, headers: &[(&str, &str)], timeout_ms: i32) -> Result<Respo
         )
         .map_err(|_| err("status"))?;
 
-        let mut body = Vec::new();
+        let mut buf = Vec::new();
         loop {
             let mut avail = 0u32;
             WinHttpQueryDataAvailable(req.0, &mut avail).map_err(|_| err("read"))?;
             if avail == 0 {
                 break;
             }
-            let start = body.len();
-            body.resize(start + avail as usize, 0);
+            buf.resize(avail as usize, 0);
             let mut read = 0u32;
-            WinHttpReadData(req.0, body[start..].as_mut_ptr() as *mut _, avail, &mut read).map_err(|_| err("read"))?;
-            body.truncate(start + read as usize);
-            if body.len() > 4 << 20 {
-                return Err("response too large".into());
-            }
+            WinHttpReadData(req.0, buf.as_mut_ptr() as *mut _, avail, &mut read).map_err(|_| err("read"))?;
+            sink(&buf[..read as usize])?;
         }
-        Ok(Response { status, body })
+        Ok(status)
     }
 }
 

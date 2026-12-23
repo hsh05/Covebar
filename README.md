@@ -28,6 +28,15 @@ Covebar sits at the bottom or top of your screen and can take the place of the W
 
 To turn widgets on or off, or to change their order, right-click any widget and choose **Customize widgets…**
 
+## Add-ons
+
+Two of my other apps can run inside Covebar, so you only need Covebar open. Both are off until you turn them on in **Settings › Add-ons**, and both still exist as standalone apps.
+
+- **[TunePeek](https://github.com/hsh05/Tunepeek)**: a now-playing card with synced lyrics that opens over any app with <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd>, or a shortcut or mouse side button you choose. It is built into Covebar.
+- **[HoverConvert](https://github.com/hsh05/HoverConvert)**: hold <kbd>Ctrl</kbd> and nudge the mouse over a file in File Explorer to convert or compress it. Covebar downloads it (about 90 MB) the first time you turn it on, and stops it when you turn it off or quit.
+
+If the standalone HoverConvert is already running, Covebar leaves the work to it. Quit the standalone TunePeek before turning on the add-on, or give them different shortcuts.
+
 ## Make it yours
 
 Settings lets you choose:
@@ -63,6 +72,8 @@ Covebar has no accounts, analytics or telemetry. It connects to the internet onl
 
 - **Updates**: the release files on this GitHub repository.
 - **Currency**: rates from [open.er-api.com](https://open.er-api.com), with a jsDelivr-hosted rate list as a backup. Only while the Currency widget is on.
+- **TunePeek**: the playing song's title, artist, album and length go to [LRCLIB](https://lrclib.net) to find lyrics. Only while the add-on and its **Synced lyrics** setting are on.
+- **HoverConvert**: its release on GitHub, to download it and to look for new versions. Only while the add-on is on. The download is checked against the checksum GitHub lists for it.
 - **Claude Usage**: Anthropic's usage endpoint, only while that widget is on. Covebar reuses the Claude Code sign-in already on your PC (`%USERPROFILE%\.claude\.credentials.json`). It only reads that file, never changes it, and never writes the token to its log. When the sign-in expires, Covebar quietly runs `claude -p /usage` (answered locally, so it uses none of your plan) so that Claude Code renews its own sign-in, and the widget keeps the last numbers until it has. The endpoint is undocumented, so the widget shows a message instead of numbers if the endpoint changes.
 
 ## Temperatures
@@ -90,6 +101,8 @@ npm run tauri dev
 | `npm test` | Frontend tests (Vitest) |
 | `npm run check` | Type-check the Svelte code |
 | `cargo test` (in `src-tauri`) | Backend tests |
+
+To try a HoverConvert build that isn't released yet, set `COVEBAR_HOVERCONVERT_EXE` to its path before `npm run tauri dev`.
 
 Covebar is built with [Tauri 2](https://tauri.app), [Svelte 5](https://svelte.dev) and TypeScript, and its backend is Rust on the Windows API. To publish a release, push a `v*` tag. The release workflow then builds and signs the installer and the update file.
 

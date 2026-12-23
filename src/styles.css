@@ -268,6 +268,38 @@ select:focus-visible {
   transform: scale(0.95);
 }
 
+/* On/off switch, on a checkbox. */
+.switch {
+  appearance: none;
+  flex: none;
+  width: 40px;
+  height: 20px;
+  border-radius: 10px;
+  border: 1px solid var(--text-dim);
+  position: relative;
+  transition: background-color 120ms;
+  margin: 0;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  transition: transform 140ms ease;
+}
+.switch:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.switch:checked::after {
+  background: var(--accent-text);
+  transform: translateX(20px);
+}
+
 /* Range slider; set --val (0..100) for the filled part. */
 .range {
   appearance: none;

@@ -9,6 +9,7 @@
   import Osd from "./views/Osd.svelte";
   import Alarm from "./views/Alarm.svelte";
   import Tour from "./views/Tour.svelte";
+  import TunePeek from "./views/TunePeek.svelte";
 
   const label = getCurrentWebviewWindow().label;
   const ready = initSettings();
@@ -44,5 +45,7 @@
     <Alarm />
   {:else if label === "tour"}
     <Tour />
+  {:else if label === "tunepeek"}
+    <TunePeek />
   {/if}
 {/await}

@@ -9,6 +9,7 @@ import type {
   CurrencyState,
   DisplayInfo,
   HotkeyStatus,
+  HoverConvertState,
   MediaInfo,
   Temps,
   TimersState,
@@ -46,6 +47,14 @@ export const hotkeyStatus = live<HotkeyStatus>("get_hotkey_status", "hotkeys-sta
   micMute: "off",
   speakerMute: "off",
   focusBar: "off",
+  tunePeek: "off",
+});
+export const hoverConvert = live<HoverConvertState>("get_hoverconvert", "hoverconvert-changed", {
+  status: "off",
+  progress: null,
+  version: null,
+  update: null,
+  message: null,
 });
 
 export const tray = live<TrayState>("get_tray", "tray-changed", { icons: [], hasOverflow: false, unavailable: false });

@@ -30,6 +30,23 @@ export interface Settings {
   currencyQuote: string;
   currencyFavorites: string[];
   tourDone: boolean;
+  tunePeek: TunePeekSettings;
+  hoverConvert: boolean;
+}
+
+export type Corner = "top-left" | "top-center" | "top-right" | "center" | "bottom-left" | "bottom-center" | "bottom-right";
+
+export interface TunePeekSettings {
+  enabled: boolean;
+  corner: Corner;
+  margin: number;
+  monitor: "cursor" | "primary";
+  /** 0 = never. */
+  autoHideSecs: number;
+  lyrics: boolean;
+  accent: boolean;
+  /** Comma-separated words matched against the player's app id; empty = every player. */
+  sources: string;
 }
 
 export interface WinInfo {
@@ -66,16 +83,19 @@ export interface Hotkeys {
   micMute: string;
   speakerMute: string;
   focusBar: string;
+  /** Can also be a mouse side button, like "Ctrl+Mouse4". */
+  tunePeek: string;
   /** Win+1 … Win+9 open the apps on the bar. */
   winNumbers: boolean;
 }
-export type ShortcutName = "micMute" | "speakerMute" | "focusBar";
+export type ShortcutName = "micMute" | "speakerMute" | "focusBar" | "tunePeek";
 
 export type HotkeyState = "ok" | "off" | "invalid" | "taken";
 export interface HotkeyStatus {
   micMute: HotkeyState;
   speakerMute: HotkeyState;
   focusBar: HotkeyState;
+  tunePeek: HotkeyState;
 }
 
 export interface MediaInfo {
@@ -190,5 +210,35 @@ export interface ClaudeUsage {
   plan: string | null;
   windows: UsageWindow[];
   fetchedAt: number | null;
+  message: string | null;
+}
+
+// ---- Add-ons
+
+/** What TunePeek's flyout shows. */
+export interface PeekTrack {
+  key: string;
+  source: string;
+  sourceName: string;
+  title: string;
+  artist: string;
+  album: string;
+  playing: boolean;
+  canPrev: boolean;
+  canNext: boolean;
+  canSeek: boolean;
+  /** Seconds, as of when it was sent. */
+  position: number;
+  duration: number;
+  /** 0..1; null when the player isn't in the volume mixer. */
+  volume: number | null;
+}
+
+export interface HoverConvertState {
+  /** "external": the standalone app is running, so Covebar's copy waits. */
+  status: "off" | "downloading" | "starting" | "running" | "external" | "error";
+  progress: number | null;
+  version: string | null;
+  update: string | null;
   message: string | null;
 }
