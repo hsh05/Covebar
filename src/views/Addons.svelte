@@ -5,6 +5,7 @@
   import { store } from "../lib/settings.svelte";
   import type { Corner, Settings, TunePeekSettings } from "../lib/types";
   import ShortcutRecorder from "./ShortcutRecorder.svelte";
+  import UpdateRow from "./UpdateRow.svelte";
 
   let { set }: { set: <K extends keyof Settings>(key: K, value: Settings[K]) => void } = $props();
 
@@ -27,6 +28,21 @@
   ];
 
   const running = $derived(hc.v.status === "running");
+  let checking = $state(false);
+  /** How the last check went, when it found nothing new. */
+  let checked = $state("");
+  async function checkHoverConvert() {
+    checking = true;
+    checked = "";
+    try {
+      // A new version arrives through the state, like one found in the background.
+      if (!(await invoke<string | null>("hoverconvert_check"))) checked = "You have the latest version.";
+    } catch (e) {
+      checked = `Couldn't check for updates: ${e}`;
+    } finally {
+      checking = false;
+    }
+  }
   const hcStatus = $derived.by(() => {
     const v = hc.v.version ? ` ${hc.v.version}` : "";
     switch (hc.v.status) {
@@ -110,6 +126,7 @@
     </label>
     {@render toggle("Synced lyrics", "Looks up the song's title and artist on lrclib.net", tp.lyrics, (v) => peek({ lyrics: v }))}
     {@render toggle("Color from the cover", "Tints the card to match the album art", tp.accent, (v) => peek({ accent: v }))}
+    <UpdateRow hint="TunePeek is built into Covebar and updates with it." />
     <div class="row actions"><button onclick={() => invoke("tunepeek_toggle")}>Show the card</button></div>
   {/if}
 </div>
@@ -126,12 +143,15 @@
       <span class="text">
         <span class="label">{hcStatus}</span>
         {#if hc.v.message}<span class="hint bad">{hc.v.message}</span>{/if}
-        {#if hc.v.update}<span class="hint">Version {hc.v.update} is available</span>{/if}
+        {#if hc.v.update}<span class="hint">Version {hc.v.update} is available</span>
+        {:else if checking || checked}<span class="hint">{checking ? "Checking…" : checked}</span>{/if}
       </span>
       {#if hc.v.status === "error"}
         <button onclick={() => invoke("hoverconvert_retry")}>Try again</button>
       {:else if hc.v.update}
-        <button onclick={() => invoke("hoverconvert_update")}>Update</button>
+        <button onclick={() => ((checked = ""), invoke("hoverconvert_update"))}>Update</button>
+      {:else if running || hc.v.status === "external"}
+        <button disabled={checking} onclick={checkHoverConvert}>{checking ? "Checking…" : "Check for updates"}</button>
       {/if}
     </div>
     {#if hc.v.status === "downloading"}
@@ -188,6 +208,7 @@
     margin: 6px 2px 0;
   }
   .actions {
+    border-top: 1px solid var(--line);
     flex-wrap: wrap;
     gap: 6px;
   }
