@@ -35,6 +35,8 @@ Two of my other apps can run inside Covebar, so you only need Covebar open. Both
 - **[TunePeek](https://github.com/hsh05/Tunepeek)**: a now-playing card with synced lyrics that opens over any app with <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd>, or a shortcut or mouse side button you choose. It is built into Covebar.
 - **[HoverConvert](https://github.com/hsh05/HoverConvert)**: hold <kbd>Ctrl</kbd> and nudge the mouse over a file in File Explorer to convert or compress it. Covebar downloads it (about 90 MB) the first time you turn it on, and stops it when you turn it off or quit.
 
+Covebar looks for a new HoverConvert twice a day, and both add-ons have a **Check for updates** button. TunePeek is part of Covebar, so it updates with it.
+
 If the standalone HoverConvert is already running, Covebar leaves the work to it. Quit the standalone TunePeek before turning on the add-on, or give them different shortcuts.
 
 ## Make it yours

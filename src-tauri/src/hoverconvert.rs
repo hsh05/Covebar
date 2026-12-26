@@ -376,16 +376,21 @@ fn remove_others(root: &Path, keep: Version) {
 }
 
 fn look_for_update() {
+    if matches!(current().status, Status::Running | Status::External) {
+        if let Err(e) = check() {
+            crate::dlog!("hoverconvert: update check: {e}");
+        }
+    }
+}
+
+/// Look for a version newer than the downloaded one, and offer it in the state.
+pub fn check() -> Result<Option<String>, String> {
     let run = RUN.load(Ordering::SeqCst);
-    if !matches!(current().status, Status::Running | Status::External) {
-        return;
-    }
-    let Some((have, _)) = installed() else { return };
-    match latest() {
-        Ok(r) if r.version > have => report(run, |s| s.update = Some(show(r.version))),
-        Ok(_) => {}
-        Err(e) => crate::dlog!("hoverconvert: update check: {e}"),
-    }
+    let (have, _) = installed().ok_or("HoverConvert isn't downloaded yet.")?;
+    let version = latest()?.version;
+    let newer = (version > have).then(|| show(version));
+    report(run, |s| s.update = newer.clone());
+    Ok(newer)
 }
 
 #[cfg(test)]

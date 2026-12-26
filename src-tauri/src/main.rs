@@ -460,6 +460,11 @@ fn hoverconvert_update(state: State<AppState>) {
     }
 }
 
+#[tauri::command(async)] // waits for GitHub
+fn hoverconvert_check() -> Result<Option<String>, String> {
+    hoverconvert::check()
+}
+
 #[tauri::command]
 fn hoverconvert_command(what: String) {
     hoverconvert::command(&what);
@@ -728,6 +733,7 @@ fn main() {
             get_hoverconvert,
             hoverconvert_retry,
             hoverconvert_update,
+            hoverconvert_check,
             hoverconvert_command,
             open_hoverconvert_logs,
             open_settings,
